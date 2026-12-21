@@ -47,13 +47,13 @@ rules() {
   body | grep -qx 'human_gates: \[mark\]'
 }
 
-@test "signoff config gates exactly the four approved rules" {
+@test "signoff config gates exactly the four approved rules, with the secrets paths under Secrets-Steward" {
   [ -f "$CFG" ]
   run rules
   [ "$status" -eq 0 ]
   expected='.github/signoff.yml,.github/CODEOWNERS,.github/workflows/ => Secrets-Steward, ai-architect, mark
 docs/adr/ => ai-architect, mark
-bin/0mm-run,bin/lib/0mm-run/,shims/manifest.schema => Secrets-Steward, ai-architect
+bin/0mm-run,bin/lib/0mm-run/,bin/lib/git-subrepo-push-auth,shims/,vault/,docs/features/vault0-test-server/ => Secrets-Steward, ai-architect
 ** => ai-architect'
   [ "$output" = "$expected" ]
 }
