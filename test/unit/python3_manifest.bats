@@ -3,7 +3,8 @@
 # (0mm-containers ADR 0002).
 # Run: bats test/unit/python3_manifest.bats
 # The argv checks put a fake podman on PATH that records every podman run
-# argument, one per line. The smoke test runs the real rootless podman.
+# argument, one per line, and exits 0 without running the tool. The smoke test
+# without running the tool. The smoke test runs the real rootless podman.
 
 setup() {
   PKG="$(CDPATH= cd -- "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
@@ -34,10 +35,7 @@ case "$1" in
   run)
     shift
     printf '%s\n' "$@" > "$FAKE_RUN_LOG"
-    while [ "$#" -gt 0 ]; do
-      case "$1" in *@sha256:*) shift; exec "$@" ;; esac
-      shift
-    done
+    exit 0
     ;;
   *) exit 99 ;;
 esac
@@ -89,7 +87,8 @@ refused() {
   use_fake_podman
   run "$RUN" "$PY" --version
   [ "$status" -eq 0 ]
-  [ "$output" = "--version" ]
+  grep -qxF -- "$(manifest_value image)" "$FAKE_RUN_LOG"
+  [ "$(tail -n 2 "$FAKE_RUN_LOG" | tr '\n' ' ')" = "python3 --version " ]
 }
 
 @test "shims/python3.toml yields the exact hardened podman run argument list" {
