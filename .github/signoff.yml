@@ -25,7 +25,10 @@ rules:
   - paths:
       - bin/0mm-run
       - bin/lib/0mm-run/
-      - shims/manifest.schema
+      - bin/lib/git-subrepo-push-auth
+      - shims/
+      - vault/
+      - docs/features/vault0-test-server/
     gates: [Secrets-Steward, ai-architect]
     note: shim contract and isolation floor
 
