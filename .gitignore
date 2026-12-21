@@ -99,6 +99,11 @@ terraform/examples/**/node_modules/
 !.github/**
 !docs/adr/
 !docs/adr/**
+
+# Shim manifests for bin/0mm-run
+!shims/
+!shims/*.toml
+!shims/manifest.schema
 !docs/reviews/
 !docs/reviews/**
 !docs/features/
