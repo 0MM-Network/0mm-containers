@@ -1,5 +1,9 @@
 # AGENTS.md — 0mm-containers
 
+comments: forbidden
+gherkin-runner: bin/gherkin-run
+shell-runner: bats
+
 Rules for work **inside this tree** (`0mm-containers/`).  
 Parent monorepo (`$AI_ROOT`) hosts this directory as a **git subrepo** — see parent `docs/adr/0002-git-subrepo-tdd-bdd.md`.
 
@@ -75,3 +79,10 @@ These are **package** rules for building/running containers and writing shims �
 - Small, reviewable changes.
 - Declarative Containerfiles; thin shims over complex bash.
 - Check existing packages before adding new ones.
+
+## Policy enforcement
+
+- `comments: forbidden`: owned code carries no explanatory comments. Run `bin/lint-no-comments --base origin/master` (ratcheted on changed/added owned files; exempts `#!` shebangs and tool pragmas such as `# shellcheck`, `# noqa`, `# type: ignore`, `# pragma:`, `# SPDX-License-Identifier:`).
+- `gherkin-runner: bin/gherkin-run`: BATS-backed Gherkin runner with non-vacuous green (0 executed steps or any pending, undefined, skipped, or failed step fails). Runs active executable features under `docs/features/enforcement/` using step definitions in `test/features/steps/`.
+- Legacy scoped opt-out (`test/features/legacy-opt-out.list`): the 27 pre-existing decision and backlog `.feature` files under `docs/features/bootstrap-genericity/`, `docs/features/bootstrap-private-subrepo/`, `docs/features/python-shim-pytest/`, and `docs/features/vault0-test-server/` are prose backlog specs authored prior to executable-docs adoption (including `@backlog @pending` specs requiring unbuilt container/OpenBao infrastructure). They are excluded from default `bin/gherkin-run` execution while still rendered to committed Markdown and freshness-checked with `bin/render-features.py --check docs/features`.
+- `shell-runner: bats`: unit tests under `test/unit/*.bats`.

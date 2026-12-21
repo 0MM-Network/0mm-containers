@@ -32,7 +32,7 @@ Feature: Contract tests follow ADR 0001 (shim layer A + Goss/Testcontainers laye
     Given tests may run inside Pi with host podman socket
     When contract suite detects nested mode
     Then it uses harness path mapping and Ryuk rules from ADR 0001
-    Or skips with a clear message if unsupported (not a silent pass)
+    And alternatively skips with a clear message if unsupported (not a silent pass)
 
   @backlog @pending @contract
   Scenario: Automation entry uses monorepo shims for heavy runners

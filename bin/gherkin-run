@@ -1,0 +1,387 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+STEPS_DIR="$REPO_ROOT/test/features/steps"
+OPT_OUT_FILE="$REPO_ROOT/test/features/legacy-opt-out.list"
+TARGETS=()
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --steps)
+      [ $# -ge 2 ] || { echo "gherkin-run: --steps requires a directory" >&2; exit 2; }
+      STEPS_DIR="$2"
+      shift 2
+      ;;
+    --opt-out)
+      [ $# -ge 2 ] || { echo "gherkin-run: --opt-out requires a file" >&2; exit 2; }
+      OPT_OUT_FILE="$2"
+      shift 2
+      ;;
+    -h|--help)
+      echo "usage: gherkin-run [--steps DIR] [--opt-out FILE] [FEATURE_OR_DIR ...]"
+      exit 0
+      ;;
+    *)
+      TARGETS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+PY_BIN="/usr/bin/python3"
+if [ ! -x "$PY_BIN" ]; then
+  PY_BIN="$(command -v python3 || true)"
+fi
+if [ -z "$PY_BIN" ]; then
+  echo "gherkin-run: python3 not found" >&2
+  exit 2
+fi
+
+BATS_BIN="${BATS_BIN:-$(command -v bats || true)}"
+if [ -z "$BATS_BIN" ]; then
+  echo "gherkin-run: bats not found on PATH" >&2
+  exit 2
+fi
+
+USE_OPT_OUT=0
+if [ "${#TARGETS[@]}" -eq 0 ]; then
+  TARGETS=("$REPO_ROOT/docs/features")
+  USE_OPT_OUT=1
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+BATS_FILE="$TMP_DIR/generated.bats"
+LOG_FILE="$TMP_DIR/steps.log"
+: > "$LOG_FILE"
+
+"$PY_BIN" - "$REPO_ROOT" "$STEPS_DIR" "$OPT_OUT_FILE" "$USE_OPT_OUT" "$BATS_FILE" "$LOG_FILE" "${TARGETS[@]}" <<'PY'
+import os
+import re
+import shlex
+import sys
+
+repo_root, steps_dir, opt_out_file, use_opt_out_s, bats_file, log_file = sys.argv[1:7]
+targets = sys.argv[7:]
+use_opt_out = use_opt_out_s == "1"
+BACKTICK3 = chr(96) * 3
+
+opt_out_prefixes = []
+if use_opt_out and os.path.isfile(opt_out_file):
+    with open(opt_out_file, encoding="utf-8") as fh:
+        for line in fh:
+            entry = line.strip()
+            if entry and not entry.startswith("#"):
+                opt_out_prefixes.append(entry)
+
+feature_files = []
+for t in targets:
+    if os.path.isfile(t):
+        feature_files.append(os.path.abspath(t))
+    elif os.path.isdir(t):
+        for root, dirs, files in os.walk(t):
+            dirs.sort()
+            for name in sorted(files):
+                if name.endswith(".feature"):
+                    full = os.path.abspath(os.path.join(root, name))
+                    rel = os.path.relpath(full, repo_root).replace(os.sep, "/")
+                    if any(rel == p or rel.startswith(p) for p in opt_out_prefixes):
+                        continue
+                    feature_files.append(full)
+    else:
+        print(f"gherkin-run: no such file or directory: {t}", file=sys.stderr)
+        sys.exit(2)
+
+if not feature_files:
+    print("0 scenarios")
+    print("0 steps")
+    print("gherkin-run: FAIL: no executable .feature files found", file=sys.stderr)
+    sys.exit(1)
+
+STEP_RE = re.compile(r"^(Given|When|Then|And|But|\*)\s+(.*)$")
+
+def parse_feature(path):
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.read().replace("\r\n", "\n").split("\n")
+    feature_name = os.path.basename(path)
+    bg_steps = []
+    rule_bg_steps = []
+    scenarios = []
+    cur = None
+    in_bg = False
+    in_rule = False
+    in_examples = False
+    ex_headers = None
+    ex_rows = []
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("@"):
+            i += 1
+            continue
+        if stripped.startswith('"""') or stripped.startswith(BACKTICK3):
+            delim = stripped[:3]
+            i += 1
+            while i < len(lines) and lines[i].strip() != delim:
+                i += 1
+            i += 1
+            continue
+        if stripped.startswith("|") and stripped.endswith("|"):
+            if in_examples:
+                cells = [c.strip() for c in stripped.strip("|").split("|")]
+                if ex_headers is None:
+                    ex_headers = cells
+                else:
+                    ex_rows.append(cells)
+            i += 1
+            continue
+        if stripped.startswith("Feature:"):
+            feature_name = stripped[len("Feature:"):].strip() or feature_name
+            i += 1
+            continue
+        if stripped.startswith("Rule:"):
+            if cur is not None:
+                scenarios.append((cur, ex_headers, ex_rows))
+                cur = None
+            in_rule = True
+            rule_bg_steps = []
+            in_bg = False
+            in_examples = False
+            i += 1
+            continue
+        if stripped.startswith("Background:"):
+            if cur is not None:
+                scenarios.append((cur, ex_headers, ex_rows))
+                cur = None
+            in_bg = True
+            in_examples = False
+            i += 1
+            continue
+        matched_kw = None
+        for kw in ("Scenario Outline:", "Scenario Template:", "Scenario:", "Example:"):
+            if stripped.startswith(kw):
+                matched_kw = kw
+                break
+        if matched_kw is not None:
+            if cur is not None:
+                scenarios.append((cur, ex_headers, ex_rows))
+            in_bg = False
+            in_examples = False
+            ex_headers = None
+            ex_rows = []
+            cur = {
+                "name": stripped[len(matched_kw):].strip() or "unnamed",
+                "steps": list(bg_steps) + (list(rule_bg_steps) if in_rule else []),
+                "outline": matched_kw in ("Scenario Outline:", "Scenario Template:"),
+            }
+            i += 1
+            continue
+        if stripped.startswith("Examples:") or stripped.startswith("Scenarios:"):
+            in_examples = True
+            ex_headers = None
+            ex_rows = []
+            i += 1
+            continue
+        sm = STEP_RE.match(stripped)
+        if sm:
+            step_text = sm.group(2).strip()
+            if in_bg:
+                if in_rule:
+                    rule_bg_steps.append(step_text)
+                else:
+                    bg_steps.append(step_text)
+            elif cur is not None:
+                cur["steps"].append(step_text)
+        i += 1
+    if cur is not None:
+        scenarios.append((cur, ex_headers, ex_rows))
+    expanded = []
+    for sc, headers, rows in scenarios:
+        if sc["outline"] and headers and rows:
+            for r_idx, row in enumerate(rows, start=1):
+                mapping = dict(zip(headers, row))
+                sub_steps = []
+                for st in sc["steps"]:
+                    txt = st
+                    for k, v in mapping.items():
+                        txt = txt.replace(f"<{k}>", v)
+                    sub_steps.append(txt)
+                expanded.append((feature_name, f"{sc['name']} [example {r_idx}]", sub_steps))
+        else:
+            expanded.append((feature_name, sc["name"], sc["steps"]))
+    return expanded
+
+all_scenarios = []
+for fpath in feature_files:
+    all_scenarios.extend(parse_feature(fpath))
+
+HELPER = """
+STEP_PATTERNS=()
+STEP_FUNCS=()
+
+step() {
+  STEP_PATTERNS+=("$1")
+  STEP_FUNCS+=("$2")
+}
+
+step_pending() {
+  return 77
+}
+
+step_skipped() {
+  return 78
+}
+
+load_steps() {
+  if [ -d "$STEPS_DIR" ]; then
+    local f
+    for f in "$STEPS_DIR"/*.sh; do
+      [ -f "$f" ] || continue
+      source "$f"
+    done
+  fi
+}
+
+run_step() {
+  local text="$1"
+  local idx
+  for idx in "${!STEP_PATTERNS[@]}"; do
+    if [[ "$text" =~ ${STEP_PATTERNS[$idx]} ]]; then
+      local args=()
+      local g
+      for ((g = 1; g < ${#BASH_REMATCH[@]}; g++)); do
+        args+=("${BASH_REMATCH[$g]}")
+      done
+      local rc=0
+      "${STEP_FUNCS[$idx]}" "${args[@]}" || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        printf 'STEP_PASS\t%s\n' "$text" >> "$LOG_FILE"
+        return 0
+      elif [ "$rc" -eq 77 ]; then
+        printf 'STEP_PENDING\t%s\n' "$text" >> "$LOG_FILE"
+        return 77
+      elif [ "$rc" -eq 78 ]; then
+        printf 'STEP_SKIPPED\t%s\n' "$text" >> "$LOG_FILE"
+        return 78
+      else
+        printf 'STEP_FAIL\t%s\n' "$text" >> "$LOG_FILE"
+        return "$rc"
+      fi
+    fi
+  done
+  printf 'STEP_UNDEFINED\t%s\n' "$text" >> "$LOG_FILE"
+  return 79
+}
+"""
+
+with open(bats_file, "w", encoding="utf-8", newline="\n") as out:
+    out.write("#!/usr/bin/env bats\n")
+    out.write(f"REPO_ROOT={shlex.quote(repo_root)}\n")
+    out.write(f"STEPS_DIR={shlex.quote(steps_dir)}\n")
+    out.write(f"LOG_FILE={shlex.quote(log_file)}\n")
+    out.write(HELPER)
+    for idx, (fname, sname, steps) in enumerate(all_scenarios, start=1):
+        label = f"{fname}: {sname}".replace('"', "'")
+        out.write(f'\n@test "{idx}: {label}" {{\n')
+        out.write("  load_steps\n")
+        if not steps:
+            out.write('  printf "SCENARIO_EMPTY\\t%s\\n" ' + shlex.quote(label) + ' >> "$LOG_FILE"\n')
+            out.write("  return 1\n")
+        else:
+            out.write("  local sc_rc=0\n")
+            for st in steps:
+                out.write(f'  if [ "$sc_rc" -eq 0 ]; then run_step {shlex.quote(st)} || sc_rc=$?; fi\n')
+            out.write('  if [ "$sc_rc" -eq 0 ]; then\n')
+            out.write('    printf "SCENARIO_PASS\\t%s\\n" ' + shlex.quote(label) + ' >> "$LOG_FILE"\n')
+            out.write("  else\n")
+            out.write('    printf "SCENARIO_FAIL\\t%s\\n" ' + shlex.quote(label) + ' >> "$LOG_FILE"\n')
+            out.write("  fi\n")
+            out.write('  return "$sc_rc"\n')
+        out.write("}\n")
+PY
+GEN_RC=$?
+if [ "$GEN_RC" -ne 0 ]; then
+  exit "$GEN_RC"
+fi
+
+"$BATS_BIN" "$BATS_FILE" > "$TMP_DIR/bats.out" 2>&1
+BATS_RC=$?
+
+"$PY_BIN" - "$LOG_FILE" "$TMP_DIR/bats.out" "$BATS_RC" <<'PY'
+import sys
+
+log_file, bats_out, bats_rc_s = sys.argv[1:4]
+bats_rc = int(bats_rc_s)
+
+sc_pass = sc_fail = sc_empty = 0
+st_pass = st_fail = st_undef = st_pend = st_skip = 0
+details = []
+
+with open(log_file, encoding="utf-8") as fh:
+    for line in fh:
+        kind, _, msg = line.rstrip("\n").partition("\t")
+        if kind == "SCENARIO_PASS":
+            sc_pass += 1
+        elif kind == "SCENARIO_FAIL":
+            sc_fail += 1
+        elif kind == "SCENARIO_EMPTY":
+            sc_empty += 1
+            sc_fail += 1
+            details.append(f"FAIL empty scenario (0 steps): {msg}")
+        elif kind == "STEP_PASS":
+            st_pass += 1
+        elif kind == "STEP_FAIL":
+            st_fail += 1
+            details.append(f"FAIL step: {msg}")
+        elif kind == "STEP_UNDEFINED":
+            st_undef += 1
+            details.append(f"FAIL undefined step: {msg}")
+        elif kind == "STEP_PENDING":
+            st_pend += 1
+            details.append(f"FAIL pending step: {msg}")
+        elif kind == "STEP_SKIPPED":
+            st_skip += 1
+            details.append(f"FAIL skipped step: {msg}")
+
+sc_total = sc_pass + sc_fail
+st_total = st_pass + st_fail + st_undef + st_pend + st_skip
+
+for d in details:
+    print(d)
+
+def fmt_parts(parts):
+    return ", ".join(f"{c} {label}" for c, label in parts if c > 0)
+
+sc_word = "scenario" if sc_total == 1 else "scenarios"
+st_word = "step" if st_total == 1 else "steps"
+sc_detail = fmt_parts([(sc_pass, "passed"), (sc_fail, "failed")])
+st_detail = fmt_parts([
+    (st_pass, "passed"),
+    (st_fail, "failed"),
+    (st_undef, "undefined"),
+    (st_pend, "pending"),
+    (st_skip, "skipped"),
+])
+
+print(f"{sc_total} {sc_word}" + (f" ({sc_detail})" if sc_detail else ""))
+print(f"{st_total} {st_word}" + (f" ({st_detail})" if st_detail else ""))
+
+failed = (
+    bats_rc != 0
+    or sc_total == 0
+    or st_total == 0
+    or sc_fail > 0
+    or st_fail > 0
+    or st_undef > 0
+    or st_pend > 0
+    or st_skip > 0
+)
+if failed:
+    if st_total == 0:
+        print("gherkin-run: FAIL: non-vacuous green violated (0 steps executed)", file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
+PY
+

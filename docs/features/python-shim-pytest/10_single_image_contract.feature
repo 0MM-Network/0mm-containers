@@ -13,7 +13,7 @@ Feature: bin/python uses one declared control-plane image
   Scenario: Shim image tag is localhost/ai-python-cp:local or the 0mm-containers package tag
     When reading bin/python
     Then it invokes _run with localhost/ai-python-cp:local
-    Or it invokes the documented 0mm-containers python package image
+    And alternatively it invokes the documented 0mm-containers python package image
     And it does not hardcode docker.io/library/python:3.12-slim-bookworm as the only runtime
 
   @backlog @pending @core

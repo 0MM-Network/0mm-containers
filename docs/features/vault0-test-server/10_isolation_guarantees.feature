@@ -31,7 +31,7 @@ Feature: Test-server is fully isolated from host Vault0 data plane
   @backlog @pending @core @isolation
   Scenario: Fail closed if configuration would target host production coordinates
     Given an operator or test sets VAULT_ADDR to http://127.0.0.100:8200
-    Or VAULT_ZERO_HOME to a path matching host chef vault0 storage
+    And alternatively VAULT_ZERO_HOME to a path matching host chef vault0 storage
     When the test-server shim or harness starts
     Then it exits non-zero before starting bao
     And stderr contains REMEDY naming isolation (use defaults / unset host env)

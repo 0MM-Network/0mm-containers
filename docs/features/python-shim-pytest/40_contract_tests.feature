@@ -10,7 +10,7 @@ Feature: Contract tests lock pytest on the sidecar
     Given the locked python-cp or 0mm python image
     When the 0mm-containers contract suite runs
     Then a guest command python -m pytest --version exits 0
-    Or the suite fails until the image includes pytest or a documented extra
+    And alternatively the suite fails until the image includes pytest or a documented extra
 
   @backlog @pending @core
   Scenario: Parent ShellSpec covers the shim

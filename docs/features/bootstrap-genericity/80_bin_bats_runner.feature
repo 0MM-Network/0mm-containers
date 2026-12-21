@@ -14,7 +14,7 @@ Feature: Package unit tests run via bin/bats
       cd <package-or-BTSTRP_ROOT>
       ./bin/bats test/unit/bootstrap_genericity.bats
       """
-    Or with BTSTRP_ROOT set:
+    And alternatively with BTSTRP_ROOT set:
       """
       "$BTSTRP_ROOT/bin/bats" "$BTSTRP_ROOT/0mm-containers/test/unit/bootstrap_genericity.bats"
       """

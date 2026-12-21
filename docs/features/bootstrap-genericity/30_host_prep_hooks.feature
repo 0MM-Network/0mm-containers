@@ -12,8 +12,7 @@ Feature: Host prep materializes package bin/bootstrap.d then runs hooks only
   Scenario: Package distributes bootstrap.sh, bin/, and bootstrap.d/
     Given the 0mm-containers package tree
     Then it may ship bootstrap.sh, bin/**, and bootstrap.d/**
-    And bootstrap.sh once used at BTSTRP_ROOT can copy default minimum setups from
-      0mm-containers/bin and 0mm-containers/bootstrap.d into BTSTRP_ROOT
+    And bootstrap.sh once used at BTSTRP_ROOT can copy default minimum setups from 0mm-containers/bin and 0mm-containers/bootstrap.d into BTSTRP_ROOT
     # Q13 note — materialize defaults from package
 
   @decision @accepted @core
