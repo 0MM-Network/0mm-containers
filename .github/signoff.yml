@@ -1,0 +1,35 @@
+# PR sign-off gates for this repo, read by signoff-merge (skill pr-signoff).
+# signoff-merge reads this file from the DEFAULT branch, so a PR cannot loosen its own gates.
+# Every changed path must match at least one rule; the gates of EVERY matching rule apply (union).
+# Globs are rooted at the repo: ** crosses directories, * and ? do not, a trailing / is the whole directory,
+# and matching ignores case (over-gating is safe). Gate names are bot names as used in marker to=/from=.
+# Human gates (mark) are never passed by a script: a PR that needs one is merged by Mark himself.
+# Validate a change with: signoff-merge --validate-config .github/signoff.yml
+version: 1
+human_gates: [mark]
+rules:
+  # Gate definitions: changing them changes who may merge what.
+  - paths:
+      - .github/signoff.yml
+      - .github/CODEOWNERS
+      - .github/workflows/
+    gates: [Secrets-Steward, ai-architect, mark]
+    note: gates and workflows
+
+  # Architecture decision records: only Mark merges ADRs.
+  - paths: ["docs/adr/"]
+    gates: [ai-architect, mark]
+    note: ADRs
+
+  # Shim contract and isolation floor of the dispatcher.
+  - paths:
+      - bin/0mm-run
+      - bin/lib/0mm-run/
+      - shims/manifest.schema
+    gates: [Secrets-Steward, ai-architect]
+    note: shim contract and isolation floor
+
+  # Everything else.
+  - paths: ["**"]
+    gates: [ai-architect]
+    note: default

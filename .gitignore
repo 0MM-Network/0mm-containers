@@ -93,6 +93,10 @@ terraform/examples/**/node_modules/
 !test/contract/**
 
 !docs/
+
+# PR sign-off gates (read by signoff-merge)
+!.github/
+!.github/**
 !docs/adr/
 !docs/adr/**
 !docs/reviews/
