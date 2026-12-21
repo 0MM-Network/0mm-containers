@@ -1,0 +1,7 @@
+# python3 shim manifest for bin/0mm-run (0mm-containers ADR 0002).
+# Fields follow shims/manifest.schema.
+# image: docker.io/library/python:3.12-slim, multi-arch index digest.
+runtime = "podman"
+image = "docker.io/library/python@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14"
+command = ["python3"]
+network = "none"
