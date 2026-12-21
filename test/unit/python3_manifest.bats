@@ -3,8 +3,8 @@
 # (0mm-containers ADR 0002).
 # Run: bats test/unit/python3_manifest.bats
 # The argv checks put a fake podman on PATH that records every podman run
-# argument, one per line, and exits 0 without running the tool. The smoke test
-# without running the tool. The smoke test runs the real rootless podman.
+# argument, one per line, and exits 0 without running the tool.
+# The smoke test runs the real rootless podman.
 
 setup() {
   PKG="$(CDPATH= cd -- "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
