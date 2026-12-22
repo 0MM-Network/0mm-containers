@@ -68,13 +68,32 @@ targets = sys.argv[7:]
 use_opt_out = use_opt_out_s == "1"
 BACKTICK3 = chr(96) * 3
 
-opt_out_prefixes = []
+def ratchet_fail(msg):
+    print("0 scenarios")
+    print("0 steps")
+    print(f"gherkin-run: FAIL: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+opt_out_paths = set()
 if use_opt_out and os.path.isfile(opt_out_file):
     with open(opt_out_file, encoding="utf-8") as fh:
-        for line in fh:
-            entry = line.strip()
-            if entry and not entry.startswith("#"):
-                opt_out_prefixes.append(entry)
+        entries = [line.strip() for line in fh]
+    for entry in entries:
+        if not entry or entry.startswith("#"):
+            continue
+        problem = None
+        if entry.endswith("/") or os.path.isdir(os.path.join(repo_root, entry)):
+            problem = "directory prefix"
+        elif not entry.endswith(".feature"):
+            problem = "not a .feature path"
+        elif entry.startswith("/") or ".." in entry.split("/") or any(c in entry for c in "*?["):
+            problem = "not an exact repo-relative path"
+        elif not os.path.isfile(os.path.join(repo_root, entry)):
+            problem = "no such .feature file"
+        if problem:
+            ratchet_fail(f"opt-out entry rejected ({problem}): {entry}")
+        opt_out_paths.add(entry)
 
 feature_files = []
 for t in targets:
@@ -87,12 +106,26 @@ for t in targets:
                 if name.endswith(".feature"):
                     full = os.path.abspath(os.path.join(root, name))
                     rel = os.path.relpath(full, repo_root).replace(os.sep, "/")
-                    if any(rel == p or rel.startswith(p) for p in opt_out_prefixes):
+                    if rel in opt_out_paths:
                         continue
                     feature_files.append(full)
     else:
         print(f"gherkin-run: no such file or directory: {t}", file=sys.stderr)
         sys.exit(2)
+
+if use_opt_out:
+    unlisted = []
+    executed = {os.path.relpath(f, repo_root).replace(os.sep, "/") for f in feature_files}
+    scan_root = os.path.join(repo_root, "docs", "features")
+    for root, dirs, files in os.walk(scan_root):
+        dirs.sort()
+        for name in sorted(files):
+            if name.endswith(".feature"):
+                rel = os.path.relpath(os.path.join(root, name), repo_root).replace(os.sep, "/")
+                if rel not in executed and rel not in opt_out_paths:
+                    unlisted.append(rel)
+    if unlisted:
+        ratchet_fail("unexecuted .feature not listed by exact path in the opt-out list: " + ", ".join(sorted(unlisted)))
 
 if not feature_files:
     print("0 scenarios")
@@ -102,10 +135,14 @@ if not feature_files:
 
 STEP_RE = re.compile(r"^(Given|When|Then|And|But|\*)\s+(.*)$")
 
+PARSE_ERRORS = []
+
+
 def parse_feature(path):
     with open(path, encoding="utf-8") as fh:
         lines = fh.read().replace("\r\n", "\n").split("\n")
     feature_name = os.path.basename(path)
+    feature_path = os.path.relpath(path, repo_root).replace(os.sep, "/")
     bg_steps = []
     rule_bg_steps = []
     scenarios = []
@@ -115,6 +152,8 @@ def parse_feature(path):
     in_examples = False
     ex_headers = None
     ex_rows = []
+    steps_started = False
+    rel_path = os.path.relpath(path, repo_root).replace(os.sep, "/")
     i = 0
     while i < len(lines):
         stripped = lines[i].strip()
@@ -146,6 +185,7 @@ def parse_feature(path):
                 scenarios.append((cur, ex_headers, ex_rows))
                 cur = None
             in_rule = True
+            steps_started = False
             rule_bg_steps = []
             in_bg = False
             in_examples = False
@@ -156,6 +196,7 @@ def parse_feature(path):
                 scenarios.append((cur, ex_headers, ex_rows))
                 cur = None
             in_bg = True
+            steps_started = False
             in_examples = False
             i += 1
             continue
@@ -168,6 +209,7 @@ def parse_feature(path):
             if cur is not None:
                 scenarios.append((cur, ex_headers, ex_rows))
             in_bg = False
+            steps_started = False
             in_examples = False
             ex_headers = None
             ex_rows = []
@@ -186,6 +228,7 @@ def parse_feature(path):
             continue
         sm = STEP_RE.match(stripped)
         if sm:
+            steps_started = True
             step_text = sm.group(2).strip()
             if in_bg:
                 if in_rule:
@@ -194,6 +237,8 @@ def parse_feature(path):
                     bg_steps.append(step_text)
             elif cur is not None:
                 cur["steps"].append(step_text)
+        elif steps_started and (in_bg or cur is not None) and not in_examples:
+            PARSE_ERRORS.append(f"{rel_path}:{i + 1}: unrecognised line inside a scenario: {stripped}")
         i += 1
     if cur is not None:
         scenarios.append((cur, ex_headers, ex_rows))
@@ -208,14 +253,21 @@ def parse_feature(path):
                     for k, v in mapping.items():
                         txt = txt.replace(f"<{k}>", v)
                     sub_steps.append(txt)
-                expanded.append((feature_name, f"{sc['name']} [example {r_idx}]", sub_steps))
+                expanded.append((feature_path, f"{sc['name']} [example {r_idx}]", sub_steps))
         else:
-            expanded.append((feature_name, sc["name"], sc["steps"]))
+            expanded.append((feature_path, sc["name"], sc["steps"]))
     return expanded
 
 all_scenarios = []
 for fpath in feature_files:
     all_scenarios.extend(parse_feature(fpath))
+
+if PARSE_ERRORS:
+    for err in PARSE_ERRORS:
+        print(f"gherkin-run: FAIL: {err}", file=sys.stderr)
+    print("0 scenarios")
+    print("0 steps")
+    sys.exit(1)
 
 HELPER = """
 STEP_PATTERNS=()
@@ -292,6 +344,7 @@ with open(bats_file, "w", encoding="utf-8", newline="\n") as out:
         else:
             out.write("  local sc_rc=0\n")
             for st in steps:
+                out.write('  printf "STEP_SCENARIO\\t%s\\t%s\\n" ' + shlex.quote(st) + ' ' + shlex.quote(label) + ' >> "$LOG_FILE"\n')
                 out.write(f'  if [ "$sc_rc" -eq 0 ]; then run_step {shlex.quote(st)} || sc_rc=$?; fi\n')
             out.write('  if [ "$sc_rc" -eq 0 ]; then\n')
             out.write('    printf "SCENARIO_PASS\\t%s\\n" ' + shlex.quote(label) + ' >> "$LOG_FILE"\n')
@@ -318,6 +371,7 @@ bats_rc = int(bats_rc_s)
 sc_pass = sc_fail = sc_empty = 0
 st_pass = st_fail = st_undef = st_pend = st_skip = 0
 details = []
+scenario_of = {}
 
 with open(log_file, encoding="utf-8") as fh:
     for line in fh:
@@ -329,21 +383,24 @@ with open(log_file, encoding="utf-8") as fh:
         elif kind == "SCENARIO_EMPTY":
             sc_empty += 1
             sc_fail += 1
-            details.append(f"FAIL empty scenario (0 steps): {msg}")
+            details.append(f"FAIL empty scenario (0 steps) in {msg}")
+        elif kind == "STEP_SCENARIO":
+            step_name, _, scen = msg.partition("\t")
+            scenario_of[step_name] = scen
         elif kind == "STEP_PASS":
             st_pass += 1
         elif kind == "STEP_FAIL":
             st_fail += 1
-            details.append(f"FAIL step: {msg}")
+            details.append(f"FAIL step in {scenario_of.get(msg, '?')}: {msg}")
         elif kind == "STEP_UNDEFINED":
             st_undef += 1
-            details.append(f"FAIL undefined step: {msg}")
+            details.append(f"FAIL undefined step in {scenario_of.get(msg, '?')}: {msg}")
         elif kind == "STEP_PENDING":
             st_pend += 1
-            details.append(f"FAIL pending step: {msg}")
+            details.append(f"FAIL pending step in {scenario_of.get(msg, '?')}: {msg}")
         elif kind == "STEP_SKIPPED":
             st_skip += 1
-            details.append(f"FAIL skipped step: {msg}")
+            details.append(f"FAIL skipped step in {scenario_of.get(msg, '?')}: {msg}")
 
 sc_total = sc_pass + sc_fail
 st_total = st_pass + st_fail + st_undef + st_pend + st_skip

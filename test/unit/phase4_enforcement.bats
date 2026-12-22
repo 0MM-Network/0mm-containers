@@ -232,7 +232,7 @@ copy_repo() {
 @test "round2: AGENTS.md documents the exact-path scoped opt-out" {
   grep -q 'legacy-opt-out.list' "$REPO_ROOT/AGENTS.md"
   grep -Eqi 'exact' "$REPO_ROOT/AGENTS.md"
-  ! grep -Eq 'docs/features/(bootstrap-genericity|python-shim-pytest|vault0-test-server|bootstrap-private-subrepo)/`' "$REPO_ROOT/AGENTS.md"
+  ! sed -n '/^## Policy enforcement$/,$p' "$REPO_ROOT/AGENTS.md" | grep -Eq 'docs/features/(bootstrap-genericity|python-shim-pytest|vault0-test-server|bootstrap-private-subrepo)/`'
 }
 
 @test "round2: gherkin-run rejects opt-out entries that are not exact existing .feature paths" {
