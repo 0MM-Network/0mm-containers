@@ -206,3 +206,131 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+
+copy_repo() {
+  mkdir -p "$WORK_TMP/repo"
+  (cd "$REPO_ROOT" && git ls-files -z | tar --null -T - -cf -) | tar -xf - -C "$WORK_TMP/repo"
+}
+
+@test "round2: legacy-opt-out.list lists the 27 legacy features by exact existing .feature path" {
+  list="$REPO_ROOT/test/features/legacy-opt-out.list"
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    [[ "$line" != \#* ]] || continue
+    n=$((n + 1))
+    [[ "$line" == *.feature ]] || { echo "not an exact .feature path: $line"; false; }
+    [[ "$line" != */ ]] || { echo "directory prefix: $line"; false; }
+    [ -f "$REPO_ROOT/$line" ] || { echo "missing: $line"; false; }
+  done <"$list"
+  [ "$n" -eq 27 ]
+  expected="$(cd "$REPO_ROOT" && git ls-files 'docs/features/*.feature' | grep -v '^docs/features/enforcement/' | LC_ALL=C sort)"
+  actual="$(grep -v '^#' "$list" | grep -v '^$' | LC_ALL=C sort)"
+  [ "$actual" = "$expected" ]
+}
+
+@test "round2: AGENTS.md documents the exact-path scoped opt-out" {
+  grep -q 'legacy-opt-out.list' "$REPO_ROOT/AGENTS.md"
+  grep -Eqi 'exact' "$REPO_ROOT/AGENTS.md"
+  ! grep -Eq 'docs/features/(bootstrap-genericity|python-shim-pytest|vault0-test-server|bootstrap-private-subrepo)/`' "$REPO_ROOT/AGENTS.md"
+}
+
+@test "round2: gherkin-run rejects opt-out entries that are not exact existing .feature paths" {
+  copy_repo
+  bad_entries=(
+    "docs/features/python-shim-pytest/"
+    "docs/features/python-shim-pytest"
+    "docs/features/python-shim-pytest/*"
+    "docs/features/python-shim-pytest/README.md"
+    "docs/features/python-shim-pytest/99_missing.feature"
+    "/docs/features/python-shim-pytest/10_single_image_contract.feature"
+    "../outside.feature"
+  )
+  for entry in "${bad_entries[@]}"; do
+    { (cd "$REPO_ROOT" && git ls-files 'docs/features/*.feature' | grep -v '^docs/features/enforcement/'); printf '%s\n' "$entry"; } >"$WORK_TMP/bad.list"
+    run "$WORK_TMP/repo/bin/gherkin-run" --opt-out "$WORK_TMP/bad.list"
+    echo "entry=$entry status=$status output=$output"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"opt-out"* ]]
+  done
+}
+
+@test "round2: gherkin-run fails on a new unlisted feature inside a legacy directory" {
+  copy_repo
+  cat >"$WORK_TMP/repo/docs/features/python-shim-pytest/99_new.feature" <<'EOF'
+Feature: New unlisted feature
+  Scenario: Undefined
+    Given a step with no definition
+EOF
+  "$WORK_TMP/repo/bin/render-features.py" "$WORK_TMP/repo/docs/features"
+  run "$WORK_TMP/repo/bin/gherkin-run"
+  echo "status=$status output=$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"99_new.feature"* ]]
+}
+
+@test "round2: gherkin-run fails on a new unlisted feature directory" {
+  copy_repo
+  mkdir -p "$WORK_TMP/repo/docs/features/brand-new"
+  cat >"$WORK_TMP/repo/docs/features/brand-new/10_new.feature" <<'EOF'
+Feature: New directory feature
+  Scenario: Undefined
+    Given a step with no definition
+EOF
+  "$WORK_TMP/repo/bin/render-features.py" "$WORK_TMP/repo/docs/features"
+  run "$WORK_TMP/repo/bin/gherkin-run"
+  echo "status=$status output=$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"10_new.feature"* ]]
+}
+
+@test "round2: gherkin-run fails on unrecognised step lines inside a scenario" {
+  mkdir -p "$WORK_TMP/steps"
+  cat >"$WORK_TMP/steps/ok.sh" <<'EOF'
+step '^ok step$' ok_step
+ok_step() {
+  return 0
+}
+EOF
+  for bad in "Or ok step" "but ok step" "given ok step" "ok step without keyword"; do
+    printf 'Feature: Bad line\n  Scenario: Bad\n    Given ok step\n    %s\n' "$bad" >"$WORK_TMP/bad.feature"
+    run "$REPO_ROOT/bin/gherkin-run" --steps "$WORK_TMP/steps" "$WORK_TMP/bad.feature"
+    echo "bad=$bad status=$status output=$output"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"unrecognised"* ]]
+  done
+}
+
+@test "round2: gherkin-run still accepts docstrings, tables, comments, tags, and descriptions" {
+  mkdir -p "$WORK_TMP/steps"
+  cat >"$WORK_TMP/steps/ok.sh" <<'EOF'
+step '^ok step$' ok_step
+ok_step() {
+  return 0
+}
+EOF
+  cat >"$WORK_TMP/good.feature" <<'EOF'
+@unit
+Feature: Good lines
+  A feature description line
+  Or a description line starting with Or
+
+  Scenario: With extras
+    Some scenario description
+    Given ok step
+      | a | b |
+      | 1 | 2 |
+    And ok step
+      """
+      Or inside a docstring
+      but also inside
+      """
+    # a comment
+    @tag
+    Then ok step
+EOF
+  run "$REPO_ROOT/bin/gherkin-run" --steps "$WORK_TMP/steps" "$WORK_TMP/good.feature"
+  echo "status=$status output=$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"3 steps (3 passed)"* ]]
+}
