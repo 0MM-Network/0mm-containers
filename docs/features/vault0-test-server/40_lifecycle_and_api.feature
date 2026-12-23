@@ -51,7 +51,7 @@ Feature: Test-server lifecycle API for automated tests
   Scenario: Seed helper for KV test data
     Given a running test-server and root/test token
     When I run `vault0-test-server seed --fixture <path>`
-    Or `bao-test kv put` via the CLI shim
+    And alternatively `bao-test kv put` via the CLI shim
     Then KV data is visible only on that test-server
     And host 127.0.0.100:8200 KV is unchanged
 

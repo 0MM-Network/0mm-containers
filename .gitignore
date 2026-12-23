@@ -89,6 +89,8 @@ terraform/examples/**/node_modules/
 
 !test/
 !test/unit/
+!test/features/
+!test/features/**
 !test/contract/
 !test/contract/**
 

@@ -26,4 +26,4 @@ Feature: Nested Pi can run python without /usr/local/bin/python
     Given a script with shebang /usr/local/bin/python
     When that path is missing
     Then either a guest shim exists at /usr/local/bin/python pointing at bin/python
-    Or the failure message names bin/python -m pytest as the replacement
+    And alternatively the failure message names bin/python -m pytest as the replacement

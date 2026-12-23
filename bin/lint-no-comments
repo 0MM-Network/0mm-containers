@@ -1,0 +1,178 @@
+#!/usr/bin/python3
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+HASH_EXTS = {".sh", ".bash", ".bats", ".py"}
+SHELL_EXTS = {".sh", ".bash", ".bats"}
+SLASH_EXTS = {".js", ".mjs", ".ts", ".tsx", ".jsx"}
+HASH_PRAGMA = re.compile(
+    r"^#\s*(shellcheck\b|noqa\b|type:\s*ignore\b|pragma:\s*|pylint:\s*|fmt:\s*|ruff:\s*|SPDX-License-Identifier:)",
+    re.IGNORECASE,
+)
+SLASH_PRAGMA = re.compile(
+    r"^//\s*(eslint-|@ts-|SPDX-License-Identifier:)",
+    re.IGNORECASE,
+)
+HEREDOC_RE = re.compile(r"<<-?\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|\"([A-Za-z_][A-Za-z0-9_]*)\"|([A-Za-z_][A-Za-z0-9_]*))")
+
+
+def comment_style(path):
+    _, ext = os.path.splitext(path)
+    ext = ext.lower()
+    if ext in SHELL_EXTS:
+        return "shell"
+    if ext == ".py":
+        return "python"
+    if ext in SLASH_EXTS:
+        return "slash"
+    if ext == "" and os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as fh:
+                first = fh.readline()
+            if first.startswith("#!"):
+                return "python" if "python" in first else "shell"
+        except OSError:
+            return None
+    return None
+
+
+def is_forbidden_comment(line, line_no, style):
+    stripped = line.lstrip()
+    if style in ("shell", "python"):
+        if not stripped.startswith("#"):
+            return False
+        if line_no == 1 and stripped.startswith("#!"):
+            return False
+        if HASH_PRAGMA.match(stripped):
+            return False
+        return True
+    if style == "slash":
+        if not stripped.startswith("//"):
+            return False
+        if SLASH_PRAGMA.match(stripped):
+            return False
+        return True
+    return False
+
+
+def check_file(path, only_lines=None):
+    if not os.path.isfile(path):
+        print(f"lint-no-comments: file not found: {path}", file=sys.stderr)
+        return None
+    style = comment_style(path)
+    if style is None:
+        return []
+    violations = []
+    heredoc_end = None
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for idx, line in enumerate(fh, start=1):
+            if style == "shell" and heredoc_end is not None:
+                if line.strip() == heredoc_end:
+                    heredoc_end = None
+                continue
+            if (only_lines is None or idx in only_lines) and is_forbidden_comment(line, idx, style):
+                violations.append(f"{path}:{idx}: forbidden explanatory comment: {line.strip()}")
+            if style == "shell":
+                m = HEREDOC_RE.search(line)
+                if m:
+                    heredoc_end = m.group(1) or m.group(2) or m.group(3)
+    return violations
+
+
+def check_git_base(base_ref):
+    verify = subprocess.run(
+        ["git", "rev-parse", "--verify", base_ref],
+        capture_output=True,
+        text=True,
+    )
+    if verify.returncode != 0:
+        print(f"lint-no-comments: invalid git base ref: {base_ref}", file=sys.stderr)
+        return None
+
+    diff = subprocess.run(
+        ["git", "diff", "-U0", "--no-color", base_ref],
+        capture_output=True,
+        text=True,
+    )
+    if diff.returncode != 0:
+        print(f"lint-no-comments: git diff failed: {diff.stderr.strip()}", file=sys.stderr)
+        return None
+
+    added_by_file = {}
+    cur_file = None
+    cur_line = 0
+    hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+    for raw in diff.stdout.splitlines():
+        if raw.startswith("+++ b/"):
+            cur_file = raw[6:]
+            cur_line = 0
+        elif raw.startswith("+++ /dev/null"):
+            cur_file = None
+        elif raw.startswith("@@ "):
+            m = hunk_re.match(raw)
+            if m:
+                cur_line = int(m.group(1))
+        elif raw.startswith("+") and not raw.startswith("+++"):
+            if cur_file:
+                added_by_file.setdefault(cur_file, set()).add(cur_line)
+            cur_line += 1
+
+    violations = []
+    for rel, lines in sorted(added_by_file.items()):
+        if not os.path.isfile(rel):
+            continue
+        res = check_file(rel, only_lines=lines)
+        if res is None:
+            return None
+        violations.extend(res)
+
+    untracked = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        capture_output=True,
+        text=True,
+    )
+    if untracked.returncode == 0:
+        for rel in untracked.stdout.splitlines():
+            rel = rel.strip()
+            if rel and rel not in added_by_file:
+                res = check_file(rel)
+                if res is None:
+                    return None
+                violations.extend(res)
+
+    return violations
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="lint-no-comments")
+    ap.add_argument("--base", default="origin/master")
+    ap.add_argument("--files", nargs="+", metavar="FILE")
+    args = ap.parse_args(argv)
+
+    if args.files is not None:
+        all_violations = []
+        for path in args.files:
+            res = check_file(path)
+            if res is None:
+                return 2
+            all_violations.extend(res)
+    else:
+        all_violations = check_git_base(args.base)
+        if all_violations is None:
+            return 2
+
+    if all_violations:
+        for v in all_violations:
+            print(v, file=sys.stderr)
+        return 1
+    print("lint-no-comments: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+
