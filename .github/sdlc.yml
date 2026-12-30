@@ -1,0 +1,7 @@
+version: 1
+owns:
+  - bin/sdlc-seat-gate.sh
+gate:
+  - sh
+  - bin/sdlc-seat-gate.sh
+merge: signoff-merge
