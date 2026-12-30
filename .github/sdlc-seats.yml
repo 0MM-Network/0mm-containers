@@ -1,0 +1,7 @@
+version: 1
+architect: Architect proposes and does not implement.
+eng: Eng is the only writer of the owned paths.
+grilla: Grilla does not implement.
+pm: PM does not implement.
+research: Research does not write the eng-owned paths.
+review: Review cannot read the eng worktree.
