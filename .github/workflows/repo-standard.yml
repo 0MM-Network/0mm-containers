@@ -1,0 +1,44 @@
+name: repo-standard
+on:
+  pull_request:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  repo-standard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install bats and gherkin-official
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bats
+          python3 -m pip install --quiet 'gherkin-official==43.1.2'
+      - name: Check no new explanatory comments
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -n "${BASE_REF:-}" ]; then
+            BASE="$(git merge-base "origin/${BASE_REF}" HEAD)"
+          else
+            BASE="${EVENT_BEFORE:-}"
+            if [ -z "${BASE}" ] || [ "${BASE}" = "0000000000000000000000000000000000000000" ]; then
+              BASE="HEAD~1"
+            fi
+          fi
+          ./bin/lint-no-comments --base "${BASE}"
+      - name: Run executable Gherkin features
+        run: |
+          set -euo pipefail
+          ./bin/gherkin-run
+      - name: Check rendered feature docs freshness
+        run: |
+          set -euo pipefail
+          ./bin/render-features.py --check docs/features
