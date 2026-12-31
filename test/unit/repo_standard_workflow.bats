@@ -1,0 +1,24 @@
+#!/usr/bin/env bats
+
+setup() {
+  REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+  WORKFLOW="$REPO_ROOT/.github/workflows/repo-standard.yml"
+}
+
+@test "repo-standard workflow exists and runs all three Phase 4 gates" {
+  [ -f "$WORKFLOW" ]
+  grep -qE 'pull_request:' "$WORKFLOW"
+  grep -qE 'branches:.*master' "$WORKFLOW"
+  grep -qF 'bin/gherkin-run' "$WORKFLOW"
+  grep -qF 'bin/lint-no-comments' "$WORKFLOW"
+  grep -qF 'bin/render-features.py --check' "$WORKFLOW"
+}
+
+@test "repo-standard workflow parses as valid YAML" {
+  /usr/bin/python3 - "$WORKFLOW" <<'PY'
+import sys, yaml
+with open(sys.argv[1], encoding="utf-8") as fh:
+    doc = yaml.safe_load(fh)
+assert isinstance(doc, dict) and "jobs" in doc
+PY
+}
