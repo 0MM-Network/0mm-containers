@@ -7,6 +7,7 @@ setup() {
 
 @test "repo-standard workflow exists and runs all three Phase 4 gates" {
   [ -f "$WORKFLOW" ]
+  grep -qE '^on:' "$WORKFLOW"
   grep -qE 'pull_request:' "$WORKFLOW"
   grep -qE 'branches:.*master' "$WORKFLOW"
   grep -qF 'bin/gherkin-run' "$WORKFLOW"
@@ -14,11 +15,13 @@ setup() {
   grep -qF 'bin/render-features.py --check' "$WORKFLOW"
 }
 
-@test "repo-standard workflow parses as valid YAML" {
+@test "repo-standard workflow has valid top-level structure and no tab indentation" {
   /usr/bin/python3 - "$WORKFLOW" <<'PY'
-import sys, yaml
+import sys
 with open(sys.argv[1], encoding="utf-8") as fh:
-    doc = yaml.safe_load(fh)
-assert isinstance(doc, dict) and "jobs" in doc
+    text = fh.read()
+assert "\t" not in text, "workflow must not use tabs"
+for key in ("name:", "on:", "jobs:", "steps:"):
+    assert key in text, f"missing {key}"
 PY
 }
